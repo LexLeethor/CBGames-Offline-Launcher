@@ -749,14 +749,14 @@ function drawLiveGamePerformanceChart() {
       if (!context) return;
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
       context.clearRect(0, 0, width, height);
-      context.fillStyle = "#0b0d0f";
+      context.fillStyle = "#111";
       context.fillRect(0, 0, width, height);
       const padding = { top: 8, right: 8, bottom: 16, left: 38 };
       const chartWidth = Math.max(1, width - padding.left - padding.right);
       const chartHeight = Math.max(1, height - padding.top - padding.bottom);
       const values = state.liveGameMetricsHistory.map((entry) => Number(entry[key]) || 0);
       const maxValue = fixedMax || Math.max(1, ...values) * 1.2;
-      context.strokeStyle = "#24282c";
+      context.strokeStyle = "#222";
       context.lineWidth = 1;
       for (let row = 0; row <= 2; row += 1) {
         const y = padding.top + (chartHeight * row / 2);
@@ -765,7 +765,7 @@ function drawLiveGamePerformanceChart() {
         context.lineTo(width - padding.right, y);
         context.stroke();
       }
-      context.fillStyle = "#8b949e";
+      context.fillStyle = "#9a9a9a";
       context.font = "9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       context.fillText(maxValue.toFixed(maxValue < 10 ? 1 : 0) + " " + unit, 3, padding.top + 3);
       context.fillText("0", 22, height - padding.bottom + 3);
@@ -780,7 +780,7 @@ function drawLiveGamePerformanceChart() {
       });
       context.stroke();
     };
-    drawChart(liveGameFpsChart, "fps", "#a7adb3", "FPS", null);
+    drawChart(liveGameFpsChart, "fps", "#73c9ff", "FPS", null);
   }
 
 function updateSelectedGameInfo(game) {

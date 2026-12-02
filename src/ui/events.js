@@ -1,5 +1,26 @@
 "use strict";
 
+function openLiveGameActivityLog() {
+  if (!liveGameDebug) {
+    return;
+  }
+  if (!liveGameDebug.open) {
+    // Setting .open fires the toggle handler, which starts metric sampling, syncs the FPS overlay
+    // setting and focuses the command prompt.
+    liveGameDebug.open = true;
+  }
+  if (liveGameOverlay) {
+    liveGameOverlay.classList.add("is-debugging");
+    liveGameOverlay.classList.remove("is-debug-near");
+  }
+  if (liveGameCommand) {
+    liveGameCommand.focus();
+  }
+  if (liveGameStatus) {
+    liveGameStatus.scrollTop = liveGameStatus.scrollHeight;
+  }
+}
+
 entrySelect.addEventListener("change", function() {
   const game = getSelectedGame();
   if (!game || !entrySelect.value) {
@@ -282,6 +303,38 @@ openOpsModalButton.addEventListener("click", showOpsModal);
       liveGameOverlay.classList.remove("is-debug-near");
     });
   }
+  // Konami code on the live game screen ("Keep this tab open...") reveals the full-screen game
+  // activity log: every console message the game page emits, errors included, plus the command prompt
+  // that evaluates code in that page.
+  const liveGameKonamiSequence = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
+  let liveGameKonamiIndex = 0;
+  window.addEventListener("keydown", function(event) {
+    if (!state.liveGameMode) {
+      liveGameKonamiIndex = 0;
+      return;
+    }
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    const target = event.target;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+      liveGameKonamiIndex = 0;
+      return;
+    }
+    const key = typeof event.key === "string" && event.key.length === 1
+      ? event.key.toLowerCase()
+      : event.key;
+    if (key !== liveGameKonamiSequence[liveGameKonamiIndex]) {
+      liveGameKonamiIndex = key === liveGameKonamiSequence[0] ? 1 : 0;
+      return;
+    }
+    liveGameKonamiIndex += 1;
+    if (liveGameKonamiIndex < liveGameKonamiSequence.length) {
+      return;
+    }
+    liveGameKonamiIndex = 0;
+    openLiveGameActivityLog();
+  });
   window.addEventListener("beforeunload", (event) => {
     if (!state.liveGameMode) {
       return;
