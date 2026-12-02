@@ -14,7 +14,10 @@ const GAME_EDITOR_METADATA_MARKER = "cbgames-game-editor-v1";
 const VFS_ORIGIN = "https://loader.invalid/";
 const VFS_ORIGIN_URL = new URL(VFS_ORIGIN).origin;
 const UNITY_GPU_SAFE_MODE = true;
-const UNITY_FORCE_WEBGL1 = true;
+// Default for the per-game "Force WebGL 1" toggle. Games can override it on their record.
+// Off by default: no GPU safe mode (native context attributes, real devicePixelRatio) and
+// the game is left free to use WebGL 2.
+const UNITY_FORCE_WEBGL1_DEFAULT = false;
 const UNITY_CLAMP_DEVICE_PIXEL_RATIO = 1;
 
 const BADGE_RESCAN_SECRET_PARAM = "__cbgames_rebadge";

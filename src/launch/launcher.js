@@ -315,7 +315,12 @@ async function launchSelectedGame() {
         throw new Error("No files were found for this game in IndexedDB.");
       }
 
-      await buildObjectUrlCacheFromRecords(files, state.playerWindow, game.extractorVersion);
+      await buildObjectUrlCacheFromRecords(
+        files,
+        state.playerWindow,
+        game.extractorVersion,
+        game.forceWebgl1 === true
+      );
       await patchDynamicImports(game.extractorVersion);
       setWorkProgress("Preparing game assets", 2, 4);
       state.activeEntryPath = chosenEntry;
@@ -377,7 +382,7 @@ async function launchSelectedGame() {
         saveAlias,
         entryPath,
         thumbnailDataUrl: typeof game.thumbnailDataUrl === "string" ? game.thumbnailDataUrl : "",
-        freeBlobAfterLoad: Boolean(game.blobFreeAfterLoad),
+        forceWebgl1: game.forceWebgl1 === true,
         idbNamespace
       });
       setWorkProgress("Opening player window", 3, 4);

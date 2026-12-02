@@ -50,19 +50,23 @@ selectedEditButton.addEventListener("click", () => {
 selectedDeleteButton.addEventListener("click", function() {
   deleteSelectedGame();
 });
-selectedBlobToggle.addEventListener("change", async function() {
+selectedWebgl1Toggle.addEventListener("change", async function() {
   const game = getSelectedGame();
   if (!game) {
     return;
   }
-  game.blobFreeAfterLoad = Boolean(selectedBlobToggle.checked);
+  game.forceWebgl1 = Boolean(selectedWebgl1Toggle.checked);
   state.gamesById.set(game.id, game);
   try {
     await putGame(game);
-    log((game.blobFreeAfterLoad ? "Enabled" : "Disabled") + " loaded-blob cleanup for " + game.name + ".");
+    log(
+      (game.forceWebgl1
+        ? "Forcing WebGL 1 (GPU safe mode on) for "
+        : "GPU safe mode off, WebGL 2 allowed for ") + game.name + "."
+    );
   } catch (error) {
     console.error(error);
-    log("Could not save blob cleanup setting for " + (game.name || "this game") + ".", "error");
+    log("Could not save the WebGL 1 setting for " + (game.name || "this game") + ".", "error");
   }
 });
 replaceZipSelectedButton.addEventListener("click", function() {
@@ -1086,39 +1090,6 @@ openOpsModalButton.addEventListener("click", showOpsModal);
       );
       return;
     }
-    if (payload.__cbgamesPlayerLifecycle !== true) {
-      return;
-    }
-    if (state.playerWindow && event.source && event.source !== state.playerWindow) {
-      return;
-    }
-    const gameId = typeof payload.gameId === "string" ? payload.gameId : "";
-    const game = gameId ? state.gamesById.get(gameId) : null;
-    if (payload.kind === "blob-loaded") {
-      const loadedUrls = Array.isArray(payload.loadedUrls) ? payload.loadedUrls : [];
-      for (const url of loadedUrls) {
-        if (typeof url === "string" && url.startsWith("blob:")) {
-          state.loadedObjectUrls.add(url);
-        }
-      }
-      return;
-    }
-    if (payload.kind !== "blob-ready") {
-      return;
-    }
-    if (!game || game.blobFreeAfterLoad !== true) {
-      return;
-    }
-    window.setTimeout(() => {
-      if (!state.playerWindow || state.playerWindow.closed) {
-        return;
-      }
-      if (event.source && event.source !== state.playerWindow) {
-        return;
-      }
-      clearObjectUrls({ loadedOnly: true });
-      log("Freed loaded blob memory for " + (game.name || "this game") + ".");
-    }, 1000);
   });
 
   if (networkHostUrlInput && !networkHostUrlInput.value) {

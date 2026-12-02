@@ -435,7 +435,7 @@ function isUnityWebConfigObject(value) {
     );
   }
 
-function rewriteUnityWebConfigText(jsonText, path) {
+function rewriteUnityWebConfigText(jsonText, path, forceWebgl1 = UNITY_FORCE_WEBGL1_DEFAULT) {
     if (!UNITY_GPU_SAFE_MODE || typeof jsonText !== "string" || !/\.json$/i.test(path)) {
       return { text: jsonText, changed: false };
     }
@@ -452,10 +452,10 @@ function rewriteUnityWebConfigText(jsonText, path) {
     }
 
     let changed = false;
-    if (UNITY_FORCE_WEBGL1) {
-      const currentApis = Array.isArray(config.graphicsAPI)
-        ? config.graphicsAPI.map((api) => String(api))
-        : [];
+    const currentApis = Array.isArray(config.graphicsAPI)
+      ? config.graphicsAPI.map((api) => String(api))
+      : [];
+    if (forceWebgl1) {
       const supportsWebGL1 = currentApis.some((api) => api === "WebGL 1.0");
       if (supportsWebGL1 || !currentApis.length) {
         const nextApis = ["WebGL 1.0"];
@@ -467,6 +467,14 @@ function rewriteUnityWebConfigText(jsonText, path) {
           changed = true;
         }
       }
+    } else if (
+      currentApis.includes("WebGL 1.0") &&
+      !currentApis.includes("WebGL 2.0")
+    ) {
+      // Imports are stored with the WebGL 1 downgrade already baked in, so switching the
+      // per-game toggle off has to put WebGL 2 back instead of leaving the config alone.
+      config.graphicsAPI = ["WebGL 2.0", "WebGL 1.0"];
+      changed = true;
     }
 
     const nextContextAttrs = {
@@ -528,7 +536,7 @@ async function collectWorkerScriptPaths(recordsByPath) {
     return workerPaths;
   }
 
-async function buildObjectUrlCacheFromRecords(records, hostWindow, extractorVersion) {
+async function buildObjectUrlCacheFromRecords(records, hostWindow, extractorVersion, forceWebgl1 = UNITY_FORCE_WEBGL1_DEFAULT) {
     const version = Number(extractorVersion) || 1;
     let host = window;
     try {
@@ -610,7 +618,7 @@ async function buildObjectUrlCacheFromRecords(records, hostWindow, extractorVers
 
         if (/\.json$/i.test(decodedPath)) {
           const originalText = new TextDecoder().decode(new Uint8Array(buffer));
-          const rewrite = rewriteUnityWebConfigText(originalText, decodedPath);
+          const rewrite = rewriteUnityWebConfigText(originalText, decodedPath, forceWebgl1);
           const jsonBlob = new Blob([rewrite.text], { type: "application/json" });
           return { decodedPath, blob: jsonBlob };
         }
@@ -669,7 +677,7 @@ async function buildObjectUrlCacheFromRecords(records, hostWindow, extractorVers
         } else if (/\.json$/i.test(record.path)) {
           if (version >= 8) continue;
           const originalText = await record.blob.text();
-          const rewrite = rewriteUnityWebConfigText(originalText, record.path);
+          const rewrite = rewriteUnityWebConfigText(originalText, record.path, forceWebgl1);
           if (!rewrite.changed) {
             continue;
           }
@@ -1336,7 +1344,7 @@ function injectRuntimeBridge(documentNode, options = {}) {
       zipSlug,
       saveAlias,
       idbNamespace: typeof options.idbNamespace === "string" ? options.idbNamespace : "",
-      freeBlobAfterLoad: Boolean(options.freeBlobAfterLoad)
+      forceWebgl1: options.forceWebgl1 === true
     };
     const script = documentNode.createElement("script");
     script.setAttribute("data-save-alias", saveAlias);
@@ -2831,7 +2839,7 @@ function injectRuntimeBridge(documentNode, options = {}) {
   };
 
   var UNITY_GPU_SAFE_MODE = true;
-  var UNITY_FORCE_WEBGL1 = false;
+  var UNITY_FORCE_WEBGL1 = ${bridgeMeta.forceWebgl1 ? "true" : "false"};
   var UNITY_CLAMP_DEVICE_PIXEL_RATIO = 1;
 
   var mapSrcSet = function (value) {
@@ -3236,7 +3244,11 @@ function injectRuntimeBridge(documentNode, options = {}) {
   }
 
   var installWebGLSafetyPatch = function () {
-    if (!UNITY_GPU_SAFE_MODE || !window.HTMLCanvasElement || !HTMLCanvasElement.prototype) {
+    // The GPU Safe profile (clamped devicePixelRatio + low-memory context attributes) only
+    // exists to support forcing WebGL 1. When a game is allowed to use WebGL 2 we must not
+    // touch its canvas contexts at all, so the toggle disables the whole patch, not just the
+    // webgl2 refusal below.
+    if (!UNITY_GPU_SAFE_MODE || !UNITY_FORCE_WEBGL1 || !window.HTMLCanvasElement || !HTMLCanvasElement.prototype) {
       return;
     }
     if (window.__loaderWebglSafetyInstalled) {
@@ -3282,7 +3294,7 @@ function injectRuntimeBridge(documentNode, options = {}) {
 
     HTMLCanvasElement.prototype.getContext = function (type, attrs) {
       var kind = String(type || "").toLowerCase();
-      if (UNITY_FORCE_WEBGL1 && kind === "webgl2" && isLikelyUnityPage()) {
+      if (kind === "webgl2" && isLikelyUnityPage()) {
         return null;
       }
 
@@ -3306,7 +3318,9 @@ function injectRuntimeBridge(documentNode, options = {}) {
       return nativeGetContext.call(this, type, attrs);
     };
 
-    console.log("[GPU Safe] WebGL safety mode active (low-memory attrs; WebGL1 fallback for Unity pages).");
+    console.log(
+      "[GPU Safe] WebGL safety mode active (low-memory attrs; WebGL1 forced for Unity pages)."
+    );
   };
   installWebGLSafetyPatch();
 

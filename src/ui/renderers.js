@@ -795,14 +795,14 @@ function updateSelectedGameInfo(game) {
       selectedPlayButton.disabled = true;
       selectedEditButton.disabled = true;
       selectedDeleteButton.disabled = true;
-      selectedBlobToggle.checked = false;
-      selectedBlobToggle.disabled = true;
+      selectedWebgl1Toggle.checked = false;
+      selectedWebgl1Toggle.disabled = true;
       setEmptyEntryState("Select a saved game");
       return;
     }
 
-    if (typeof game.blobFreeAfterLoad !== "boolean") {
-      game.blobFreeAfterLoad = Boolean(game.unityDetected);
+    if (typeof game.forceWebgl1 !== "boolean") {
+      game.forceWebgl1 = false;
     }
 
     gameMeta.textContent = game.name || "Selected game";
@@ -819,8 +819,8 @@ function updateSelectedGameInfo(game) {
     selectedPlayButton.disabled = false;
     selectedEditButton.disabled = false;
     selectedDeleteButton.disabled = false;
-    selectedBlobToggle.checked = Boolean(game.blobFreeAfterLoad);
-    selectedBlobToggle.disabled = false;
+    selectedWebgl1Toggle.checked = game.forceWebgl1;
+    selectedWebgl1Toggle.disabled = false;
 
     const chosenEntry = populateEntryOptions(game.htmlEntries || [], game.entryPath || "");
     selectedEntry.textContent = chosenEntry || game.entryPath || "-";
