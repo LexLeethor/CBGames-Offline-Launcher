@@ -1046,18 +1046,21 @@
     background: #1a1a1a;
     color: #fff;
   }
+  /* Cropper.js sizes its canvas from this box's offsetWidth/offsetHeight, so it must have no padding
+     or border: with any, the picture and crop frame are drawn larger than the visible region and
+     clipped at the right/bottom edges. The ring is drawn with an inset shadow instead. */
   .game-edit-canvas-wrap,
   .game-edit-crop-wrap {
-    border: 1px solid #343434;
-    border-radius: 10px;
+    border: 0;
+    box-shadow: inset 0 0 0 1px #343434;
+    border-radius: 0;
     background: #0f0f0f;
-    padding: 8px;
+    padding: 0;
     aspect-ratio: 1 / 1;
     display: block;
     position: relative;
     width: min(560px, 100%, calc(100dvh - 280px));
-    max-height: calc(100dvh - 280px);
-    overflow: hidden;
+    overflow: visible;
   }
   #gameEditCropImage {
     width: 100%;
@@ -1072,7 +1075,6 @@
   .game-edit-crop-wrap .cropper-container {
     max-width: 100%;
     max-height: 100%;
-    overflow: hidden;
   }
   .game-edit-crop-wrap.is-empty #gameEditCropImage {
     display: none;
@@ -2144,7 +2146,6 @@
     .game-edit-canvas-wrap,
     .game-edit-crop-wrap {
       width: min(100%, calc(100dvh - 340px));
-      max-height: calc(100dvh - 340px);
     }
   }
   @media (max-height: 900px) and (min-width: 981px) {
