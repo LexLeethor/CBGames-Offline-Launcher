@@ -70,6 +70,7 @@ const state = {
   },
   actionInProgress: false,
   genericChoiceResolver: null,
+  deleteGameResolver: null,
   githubImportResolver: null,
   replaceTargetSelectedId: "",
   updatePromptResolver: null,

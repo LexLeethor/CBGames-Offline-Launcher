@@ -343,6 +343,96 @@ function findGameByIndexedDbNamespace(dbName) {
   return null;
 }
 
+// Drop the data a game saved: every database under its IndexedDB namespace, plus its files in the
+// shared Unity /idbfs store. Returns what was removed so the caller can report it.
+async function deleteGameSaveData(game) {
+  const result = { databases: [], unityRecords: 0 };
+  if (!game || !game.id) return result;
+  const namespace = typeof game.idbNamespace === "string" ? game.idbNamespace.trim() : "";
+  let dbNames = [];
+  try {
+    dbNames = (await indexedDB.databases()).map((info) => info && info.name).filter(Boolean);
+  } catch (error) {
+    dbNames = [];
+  }
+  if (namespace) {
+    const prefix = namespace + IDB_NAMESPACE_SEPARATOR;
+    for (const dbName of dbNames) {
+      if (dbName.indexOf(prefix) !== 0 || EXCLUDED_IDB_NAMES.has(dbName)) continue;
+      if (await deleteIdbDatabase(dbName)) {
+        result.databases.push(dbName);
+      }
+    }
+  }
+  if (dbNames.indexOf(IDBFS_DB_NAME) >= 0) {
+    result.unityRecords = await deleteUnityIdbfsRecordsForGame(game);
+  }
+  return result;
+}
+
+function deleteIdbDatabase(dbName) {
+  return new Promise((resolve) => {
+    let request;
+    try {
+      request = indexedDB.deleteDatabase(dbName);
+    } catch (error) {
+      resolve(false);
+      return;
+    }
+    request.onsuccess = () => resolve(true);
+    request.onerror = () => resolve(false);
+    request.onblocked = () => resolve(false);
+  });
+}
+
+// Unity keeps every game's saves in one database under /idbfs/<prefix>/, so only the keys owned by
+// this game's aliases and entry hashes are removed.
+async function deleteUnityIdbfsRecordsForGame(game) {
+  const prefixes = getKnownUnityPrefixesForGame(game, state.gamesById.values())
+    .map((prefix) => String(prefix || "").trim())
+    .filter(Boolean);
+  if (!prefixes.length) return 0;
+  let db;
+  try {
+    db = await openAnyIdb(IDBFS_DB_NAME);
+  } catch (error) {
+    return 0;
+  }
+  if (!db.objectStoreNames.contains(IDBFS_STORE)) {
+    db.close();
+    return 0;
+  }
+  let deleted = 0;
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    const tx = db.transaction(IDBFS_STORE, "readwrite");
+    const request = tx.objectStore(IDBFS_STORE).openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const key = String(cursor.key || "");
+      const owned = prefixes.some((prefix) =>
+        key === "/idbfs/" + prefix || key.indexOf("/idbfs/" + prefix + "/") === 0);
+      if (owned) {
+        cursor.delete();
+        deleted += 1;
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = finish;
+    tx.onerror = finish;
+    tx.onabort = finish;
+  });
+  db.close();
+  return deleted;
+}
+
 // The database name a game will actually read at launch: namespaced games see every name prefixed.
 function resolveGameIdbTargetName(game, logicalName) {
   const logical = String(logicalName || "");

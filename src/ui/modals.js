@@ -125,6 +125,30 @@ function openSaveImportModal(parsed) {
   saveImportConfirmButton.focus();
 }
 
+function closeDeleteGameModal() {
+    deleteGameModal.classList.remove("open");
+    deleteGameModal.setAttribute("aria-hidden", "true");
+    const resolver = state.deleteGameResolver;
+    state.deleteGameResolver = null;
+    return resolver;
+  }
+
+// Deleting a game removes its files no matter what; the checkbox additionally drops the save data the
+// game left in this browser (its IndexedDB namespace and its Unity /idbfs files).
+function askDeleteGameDecision(game) {
+    return new Promise((resolve) => {
+      const name = game && game.name ? String(game.name) : "this game";
+      deleteGameTitle.textContent = "Delete Game";
+      deleteGameMessage.textContent =
+        "Remove \"" + name + "\" from the launcher? The game files saved in this browser are deleted and this cannot be undone.";
+      deleteGameDataCheck.checked = false;
+      state.deleteGameResolver = resolve;
+      deleteGameModal.classList.add("open");
+      deleteGameModal.setAttribute("aria-hidden", "false");
+      deleteGameCancelButton.focus();
+    });
+  }
+
 function closeGenericChoiceModal() {
     genericChoiceModal.classList.remove("open");
     genericChoiceModal.setAttribute("aria-hidden", "true");

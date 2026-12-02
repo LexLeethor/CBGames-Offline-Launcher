@@ -268,8 +268,14 @@ async function checkAndMigrateGameIfNeeded(game) {
     }
   }
 
+// Set just before a refresh relaunch, so the game that is running is restarted even when the
+// launcher's selection has moved on to another entry in the library.
+let pendingReloadLaunch = null;
+
 async function launchSelectedGame() {
-    const gameId = state.selectedGameId;
+    const reloadLaunch = pendingReloadLaunch;
+    pendingReloadLaunch = null;
+    const gameId = reloadLaunch && reloadLaunch.gameId ? reloadLaunch.gameId : state.selectedGameId;
     const game = gameId ? state.gamesById.get(gameId) : null;
     if (!game) {
       log("Choose a saved game first.", "error");
@@ -281,7 +287,9 @@ async function launchSelectedGame() {
       return;
     }
 
-    const chosenEntry = entrySelect.value || game.entryPath || chooseBestEntryPath(game.htmlEntries || [], "");
+    const chosenEntry = reloadLaunch && reloadLaunch.entryPath
+      ? reloadLaunch.entryPath
+      : (entrySelect.value || game.entryPath || chooseBestEntryPath(game.htmlEntries || [], ""));
     if (!chosenEntry) {
       log("No startup HTML file was found for this game.", "error");
       return;
@@ -381,9 +389,10 @@ async function launchSelectedGame() {
         throw new Error("Could not access the player window. Reopen and launch again.");
       }
 
-      // The player tab is about:blank, so keep the exact document here: a refresh has to rewrite
-      // it rather than reload the frame (see installPlayerReloadShortcut in the player bridge).
-      state.playerWindow.__cbgamesPlayerHtml = rewrittenHtml;
+      // Remember what is running here: Ctrl+R resets the tab to a fresh about:blank (a navigation
+      // is the only way to get a clean global scope) and has to launch this game again.
+      state.playerWindow.__cbgamesGameId = game.id;
+      state.playerWindow.__cbgamesEntryPath = entryPath;
       state.playerWindow.document.open();
       state.playerWindow.document.write(rewrittenHtml);
       state.playerWindow.document.close();
@@ -412,6 +421,40 @@ async function launchSelectedGame() {
     }
   }
 
+// Ctrl+R / F5 in the player tab. Reloading about:blank would show a blank page, and rewriting the
+// written document in place cannot restart the game: the window keeps its global scope, so the
+// game's top-level declarations (Preloader, GODOT_CONFIG, ...) are still declared and the second
+// write throws. The player opens a replacement window while the keypress still counts as user
+// activation, and this launches the same game into it: the ordinary launch path, so the new window
+// gets a fresh realm and its own object URLs.
+function reloadPlayerWindow(replacementWindow) {
+    const previousWindow = state.playerWindow && !state.playerWindow.closed ? state.playerWindow : null;
+    const gameId = previousWindow ? String(previousWindow.__cbgamesGameId || "") : "";
+    const entryPath = previousWindow ? String(previousWindow.__cbgamesEntryPath || "") : "";
+    pendingReloadLaunch = gameId ? { gameId: gameId, entryPath: entryPath } : null;
+
+    if (!replacementWindow || replacementWindow.closed) {
+      // Nothing to adopt: keep the running game rather than dropping the window handle.
+      pendingReloadLaunch = null;
+      log("Could not open a window to restart the game in.", "error");
+      return;
+    }
+    state.playerWindow = replacementWindow;
+    try {
+      replacementWindow.opener = window;
+    } catch (error) {
+      // The opener cannot always be reassigned; the launch below works either way.
+    }
+    if (previousWindow && previousWindow !== state.playerWindow) {
+      try {
+        previousWindow.close();
+      } catch (error) {
+        // already closed
+      }
+    }
+    launchSelectedGame();
+}
+
 async function deleteSelectedGame() {
     const gameId = state.selectedGameId;
     const game = gameId ? state.gamesById.get(gameId) : null;
@@ -420,14 +463,41 @@ async function deleteSelectedGame() {
       return;
     }
 
-    const ok = window.confirm("Delete \"" + game.name + "\" from IndexedDB? This cannot be undone.");
-    if (!ok) {
+    const decision = await askDeleteGameDecision(game);
+    if (!decision || !decision.confirmed) {
       return;
     }
 
     setActionButtonsDisabled(true);
 
     try {
+      // Close the player first: a running game can keep its databases busy, which blocks their
+      // deletion, and nothing is left to watch once the game is gone.
+      if (state.playerWindow && !state.playerWindow.closed) {
+        state.playerWindow.close();
+        state.playerWindow = null;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+
+      if (decision.deleteData && typeof deleteGameSaveData === "function") {
+        try {
+          const removed = await deleteGameSaveData(game);
+          const parts = [];
+          if (removed.databases.length) {
+            parts.push(removed.databases.length + " database" + (removed.databases.length === 1 ? "" : "s"));
+          }
+          if (removed.unityRecords) {
+            parts.push(removed.unityRecords + " saved file" + (removed.unityRecords === 1 ? "" : "s"));
+          }
+          log(parts.length
+            ? "Deleted saved data for " + game.name + ": " + parts.join(", ") + "."
+            : "No saved data was found for " + game.name + ".");
+        } catch (error) {
+          console.warn("Could not delete saved data for", game.name, error);
+          log("Game deleted, but its saved data could not be removed.", "error");
+        }
+      }
+
       await deleteFilesByGameId(game.id);
       await deleteGameRecord(game.id);
       state.gamesById.delete(game.id);
@@ -439,11 +509,6 @@ async function deleteSelectedGame() {
       clearObjectUrls();
       state.activeEntryPath = null;
       setLiveGameMode(false, "");
-
-      if (state.playerWindow && !state.playerWindow.closed) {
-        state.playerWindow.close();
-      }
-      state.playerWindow = null;
 
       // Recycling the DB connection helps some browsers update storage estimates
       // sooner after large IndexedDB deletions.

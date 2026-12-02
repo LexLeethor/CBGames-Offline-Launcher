@@ -287,6 +287,20 @@
     </div>
   </div>
 </div>
+<div id="deleteGameModal" class="confirm-modal" aria-hidden="true">
+  <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="deleteGameTitle" aria-describedby="deleteGameMessage">
+    <h3 id="deleteGameTitle">Delete Game</h3>
+    <p id="deleteGameMessage"></p>
+    <label class="confirm-checkbox">
+      <input id="deleteGameDataCheck" type="checkbox">
+      <span>Also delete saved game data (saves and settings this game stored in the browser)</span>
+    </label>
+    <div class="actions">
+      <button id="deleteGameCancel" type="button">Cancel</button>
+      <button id="deleteGameConfirm" type="button" data-variant="replace">Delete Game</button>
+    </div>
+  </div>
+</div>
 <div id="githubImportModal" class="confirm-modal" aria-hidden="true">
   <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="githubImportTitle" aria-describedby="githubImportHint">
     <h3 id="githubImportTitle">Import from GitHub</h3>

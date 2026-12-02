@@ -595,6 +595,7 @@ async function buildObjectUrlCacheFromRecords(records, hostWindow, extractorVers
             dataUrlCache
           );
           rewrittenText = applyStaticJsPatches(rewrittenText, decodedPath);
+          rewrittenText = rewriteLocationReloadCalls(rewrittenText);
 
           const jsBlob = new Blob([rewrittenText], { type: "application/javascript" });
           return { decodedPath, blob: jsBlob };
@@ -710,6 +711,7 @@ async function buildObjectUrlCacheFromRecords(records, hostWindow, extractorVers
           } else {
             rewritten = patchUnityIdbfsSource(rewritten);
           }
+          rewritten = rewriteLocationReloadCalls(rewritten);
 
           if (!gzipDecompressed && rewritten === originalText) {
             continue;
@@ -1148,6 +1150,19 @@ function patchUnityIdbfsSource(source) {
     return source;
   }
 
+// Location's own reload() cannot be intercepted in the page (its instance property is not writable),
+// so the call sites are rewritten instead: served scripts, inline scripts and strings that reach
+// eval/Function/timers all call the bridge helper, which restarts the game through the launcher.
+function rewriteLocationReloadCalls(text) {
+    if (typeof text !== "string" || text.indexOf("location.reload") === -1) {
+      return text;
+    }
+    return text.replace(
+      /(?:\bwindow\.|\bdocument\.|\bself\.|\btop\.)?\blocation\.reload\s*\(\s*\)/g,
+      "window.__cbgamesRestartGame()"
+    );
+  }
+
 function applyStaticJsPatches(text, path) {
     let rewrittenText = text;
     if (rewrittenText.indexOf("document.baseURI||self.location.href") !== -1) {
@@ -1337,187 +1352,85 @@ function injectRuntimeBridge(documentNode, options = {}) {
   // every StreamingAssets XHR to miss the objectUrl cache and hit the network.
   self.__unityDocUrl = __launcherVfsOrigin + (__launcherBridgeMeta.entryPath || __launcherBridgeMeta.zipSlug + "/index.html");
 
-  // Rewriting the document restarts the game, but the window survives the rewrite: anything the
-  // previous instance scheduled keeps running next to the new one (a second game loop, duplicate key
-  // handlers, workers, audio). Track those from the first game script so a reload can stop them.
+  // Ctrl+R / F5 would reload about:blank and leave a blank tab. Games also restart themselves with
+  // location.reload(), which cannot be intercepted here: Location's own methods are not writable, so
+  // the launcher rewrites those call sites to window.__cbgamesRestartGame instead. Either way the game
+  // is relaunched into a fresh window by the launcher, the only way to get a clean JS realm.
   (function installPlayerReloadShortcut() {
-    var tracker = window.__cbgamesPlayerRuntime;
-    if (!tracker) {
-      tracker = (function createRuntimeTracker() {
-        var pendingTimeouts = new Set();
-        var pendingIntervals = new Set();
-        var pendingFrames = new Set();
-        var liveWorkers = new Set();
-        var liveAudioContexts = new Set();
-        var liveSockets = new Set();
-        var windowListeners = [];
+    var restartGame = function () {
+      var opener = window.opener;
+      if (!opener || opener.closed || typeof opener.reloadPlayerWindow !== "function") {
+        return false;
+      }
+      var replacement = null;
+      try {
+        replacement = window.open("about:blank", "_blank");
+      } catch (error) {
+        replacement = null;
+      }
+      if (!replacement) {
+        // Popups are blocked: leave the running game alone rather than closing it for nothing.
+        console.warn("Could not open a window to restart the game in.");
+        return false;
+      }
+      opener.reloadPlayerWindow(replacement);
+      window.close();
+      return true;
+    };
+    window.__cbgamesRestartGame = restartGame;
 
-        var nativeSetTimeout = window.setTimeout;
-        var nativeSetInterval = window.setInterval;
-        var nativeClearTimeout = window.clearTimeout;
-        var nativeClearInterval = window.clearInterval;
-        var nativeRequestFrame = window.requestAnimationFrame;
-        var nativeCancelFrame = window.cancelAnimationFrame;
-        var nativeAddListener = window.addEventListener;
-        var nativeRemoveListener = window.removeEventListener;
-        var NativeWorker = window.Worker;
-        var NativeAudioContext = window.AudioContext || window.webkitAudioContext;
+    // Code the game evaluates at runtime (Godot's JavaScriptBridge.eval is exactly this) gets its
+    // reload calls rewritten on the way in, so nothing inside a pack has to be touched on disk.
+    var reloadCall = /(?:\\bwindow\\.|\\bdocument\\.|\\bself\\.|\\btop\\.)?\\blocation\\.reload\\s*\\(\\s*\\)/g;
+    var rewriteReloadCalls = function (code) {
+      if (typeof code !== "string" || code.indexOf("reload") === -1) {
+        return code;
+      }
+      return code.replace(reloadCall, "window.__cbgamesRestartGame()");
+    };
 
-        window.setTimeout = function (handler, delay) {
-          if (typeof handler !== "function") {
-            return nativeSetTimeout.apply(window, arguments);
-          }
-          var extraArguments = Array.prototype.slice.call(arguments, 2);
-          var id = nativeSetTimeout.call(window, function () {
-            pendingTimeouts.delete(id);
-            handler.apply(window, extraArguments);
-          }, delay);
-          pendingTimeouts.add(id);
-          return id;
-        };
-        window.setInterval = function (handler, delay) {
-          if (typeof handler !== "function") {
-            return nativeSetInterval.apply(window, arguments);
-          }
-          var extraArguments = Array.prototype.slice.call(arguments, 2);
-          var id = nativeSetInterval.call(window, function () {
-            handler.apply(window, extraArguments);
-          }, delay);
-          pendingIntervals.add(id);
-          return id;
-        };
-        window.clearTimeout = function (id) {
-          pendingTimeouts.delete(id);
-          return nativeClearTimeout.call(window, id);
-        };
-        window.clearInterval = function (id) {
-          pendingIntervals.delete(id);
-          return nativeClearInterval.call(window, id);
-        };
-        if (typeof nativeRequestFrame === "function") {
-          window.requestAnimationFrame = function (callback) {
-            var id = nativeRequestFrame.call(window, function (timestamp) {
-              pendingFrames.delete(id);
-              if (typeof callback === "function") {
-                callback(timestamp);
-              }
-            });
-            pendingFrames.add(id);
-            return id;
-          };
-        }
-        if (typeof NativeWorker === "function") {
-          window.Worker = function (url, options) {
-            var worker = options === undefined ? new NativeWorker(url) : new NativeWorker(url, options);
-            liveWorkers.add(worker);
-            return worker;
-          };
-          window.Worker.prototype = NativeWorker.prototype;
-        }
-        if (typeof NativeAudioContext === "function") {
-          window.AudioContext = function () {
-            var context = Reflect.construct(NativeAudioContext, arguments, NativeAudioContext);
-            liveAudioContexts.add(context);
-            return context;
-          };
-          window.AudioContext.prototype = NativeAudioContext.prototype;
-          if (window.webkitAudioContext) {
-            window.webkitAudioContext = window.AudioContext;
-          }
-        }
-        var trackConnection = function (NativeConnection, registry) {
-          if (typeof NativeConnection !== "function") {
-            return null;
-          }
-          var Tracked = function (url, options) {
-            var connection = arguments.length > 1
-              ? new NativeConnection(url, options)
-              : new NativeConnection(url);
-            registry.add(connection);
-            return connection;
-          };
-          Tracked.prototype = NativeConnection.prototype;
-          return Tracked;
-        };
-        var TrackedWebSocket = trackConnection(window.WebSocket, liveSockets);
-        if (TrackedWebSocket) {
-          window.WebSocket = TrackedWebSocket;
-        }
-        var TrackedEventSource = trackConnection(window.EventSource, liveSockets);
-        if (TrackedEventSource) {
-          window.EventSource = TrackedEventSource;
-        }
-        window.addEventListener = function (type, listener, options) {
-          windowListeners.push({ type: type, listener: listener, options: options });
-          return nativeAddListener.call(window, type, listener, options);
-        };
+    // Note: an overridden eval is called as a plain function, so eval'd code sees the global scope
+    // instead of the caller's locals. Engine glue uses eval for globals; game code that relies on
+    // local scope from eval would not.
+    var nativeEval = window.eval;
+    window.eval = function (code) {
+      var rewritten = rewriteReloadCalls(code);
+      if (rewritten === code) {
+        return nativeEval(code);
+      }
+      return nativeEval(rewritten);
+    };
 
-        var stopEverything = function () {
-          pendingTimeouts.forEach(function (id) { nativeClearTimeout.call(window, id); });
-          pendingTimeouts.clear();
-          pendingIntervals.forEach(function (id) { nativeClearInterval.call(window, id); });
-          pendingIntervals.clear();
-          if (typeof nativeCancelFrame === "function") {
-            pendingFrames.forEach(function (id) { nativeCancelFrame.call(window, id); });
-          }
-          pendingFrames.clear();
-          liveWorkers.forEach(function (worker) {
-            try { worker.terminate(); } catch (error) { /* already stopped */ }
-          });
-          liveWorkers.clear();
-          liveAudioContexts.forEach(function (context) {
-            try {
-              if (context.state !== "closed") {
-                context.close();
-              }
-            } catch (error) { /* already stopped */ }
-          });
-          liveAudioContexts.clear();
-          liveSockets.forEach(function (connection) {
-            try { connection.close(); } catch (error) { /* already stopped */ }
-          });
-          liveSockets.clear();
-          for (var index = 0; index < windowListeners.length; index += 1) {
-            var entry = windowListeners[index];
-            try {
-              nativeRemoveListener.call(window, entry.type, entry.listener, entry.options);
-            } catch (error) { /* already removed */ }
-          }
-          windowListeners.length = 0;
-          try {
-            if (document.exitPointerLock) {
-              document.exitPointerLock();
-            }
-          } catch (error) { /* not locked */ }
-          try {
-            if (document.fullscreenElement && document.exitFullscreen) {
-              document.exitFullscreen();
-            }
-          } catch (error) { /* not fullscreen */ }
-        };
-
-        return { stopEverything: stopEverything };
-      })();
-      window.__cbgamesPlayerRuntime = tracker;
+    var NativeFunction = window.Function;
+    if (typeof NativeFunction === "function") {
+      var WrappedFunction = function () {
+        var args = Array.prototype.slice.call(arguments);
+        if (args.length) {
+          args[args.length - 1] = rewriteReloadCalls(args[args.length - 1]);
+        }
+        return NativeFunction.apply(null, args);
+      };
+      WrappedFunction.prototype = NativeFunction.prototype;
+      window.Function = WrappedFunction;
     }
 
-    var reloadPlayerDocument = function () {
-      tracker.stopEverything();
-      var html = window.__cbgamesPlayerHtml;
-      if (typeof html !== "string" || !html) {
-        var opener = window.opener;
-        if (opener && !opener.closed && typeof opener.launchSelectedGame === "function") {
-          opener.launchSelectedGame();
-        }
-        return;
+    var nativeSetTimeout = window.setTimeout;
+    var nativeSetInterval = window.setInterval;
+    window.setTimeout = function (handler) {
+      if (typeof handler === "string") {
+        var timerArgs = Array.prototype.slice.call(arguments);
+        timerArgs[0] = rewriteReloadCalls(handler);
+        return nativeSetTimeout.apply(window, timerArgs);
       }
-      // document.write() runs the browser's parser, so write on the next task instead of inside
-      // this key event's dispatch.
-      window.setTimeout(function () {
-        document.open();
-        document.write(html);
-        document.close();
-      }, 0);
+      return nativeSetTimeout.apply(window, arguments);
+    };
+    window.setInterval = function (handler) {
+      if (typeof handler === "string") {
+        var intervalArgs = Array.prototype.slice.call(arguments);
+        intervalArgs[0] = rewriteReloadCalls(handler);
+        return nativeSetInterval.apply(window, intervalArgs);
+      }
+      return nativeSetInterval.apply(window, arguments);
     };
 
     window.addEventListener("keydown", function (event) {
@@ -1532,11 +1445,9 @@ function injectRuntimeBridge(documentNode, options = {}) {
       }
       event.preventDefault();
       event.stopPropagation();
-      reloadPlayerDocument();
+      restartGame();
     }, true);
   })();
-
-
   // Give this game its own IndexedDB namespace. Godot names its database "EM_FS_" + the page
   // pathname, so without this every game launched here would share one save database. The prefix
   // is applied to whatever name the engine asks for, and is stable across game renames because it
@@ -3787,6 +3698,14 @@ function rewriteDocumentHtml(htmlText, entryPath, runtimeBridgeOptions = {}) {
         entryPath,
         state.staticModuleRecords || new Map()
       );
+    }
+
+    for (const inlineScript of documentNode.querySelectorAll("script:not([src])")) {
+      const originalScriptText = inlineScript.textContent || "";
+      const rewrittenScriptText = rewriteLocationReloadCalls(originalScriptText);
+      if (rewrittenScriptText !== originalScriptText) {
+        inlineScript.textContent = rewrittenScriptText;
+      }
     }
 
     const targets = [

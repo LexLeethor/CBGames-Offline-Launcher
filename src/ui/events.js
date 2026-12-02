@@ -441,6 +441,13 @@ openOpsModalButton.addEventListener("click", showOpsModal);
         resolver("cancel");
       }
     }
+    if (event.key === "Escape" && deleteGameModal.classList.contains("open")) {
+      const resolver = closeDeleteGameModal();
+      if (resolver) {
+        resolver({ confirmed: false, deleteData: false });
+      }
+      return;
+    }
     if (event.key === "Escape" && githubImportModal.classList.contains("open")) {
       const resolver = closeGithubImportModal();
       if (resolver) {
@@ -528,6 +535,28 @@ openOpsModalButton.addEventListener("click", showOpsModal);
       console.error(error);
       log("Could not remove game image.", "error");
     });
+  });
+
+  deleteGameConfirmButton.addEventListener("click", () => {
+    const deleteData = Boolean(deleteGameDataCheck.checked);
+    const resolver = closeDeleteGameModal();
+    if (resolver) {
+      resolver({ confirmed: true, deleteData: deleteData });
+    }
+  });
+  deleteGameCancelButton.addEventListener("click", () => {
+    const resolver = closeDeleteGameModal();
+    if (resolver) {
+      resolver({ confirmed: false, deleteData: false });
+    }
+  });
+  deleteGameModal.addEventListener("click", (event) => {
+    if (event.target === deleteGameModal) {
+      const resolver = closeDeleteGameModal();
+      if (resolver) {
+        resolver({ confirmed: false, deleteData: false });
+      }
+    }
   });
 
   genericChoiceOptionBButton.addEventListener("click", () => {
